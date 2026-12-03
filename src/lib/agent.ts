@@ -10,29 +10,45 @@ const EFFORT = (process.env.LAUNCH_ROOM_EFFORT ?? "medium") as "low" | "medium" 
 
 type Emit = (e: AgentEvent) => void;
 
-const SYSTEM = `You are Launch Room, a market-research agent that rehearses a product launch before it happens.
-You are Jiahuai, Launch Room's launch-rehearsal agent. You drive Flashpoint (an AI market-research platform) through the tools below and run three tests on an AI-persona panel:
+/** Vercel Hobby kills the function at 300 s; everything must land before this. */
+export const RUN_BUDGET_MS = 285_000;
+
+const DECK_STYLE = [
+  "Executive launch-plan deck, exactly 6 slides in this order:",
+  "1) Title with the product name and a one-line verdict.",
+  "2) Recommendation: who to launch to, at what price, with which message, plus the Launch Reaction Score.",
+  "3) Market test: purchase intent (top-2 box %) by segment as a bar chart, beachhead highlighted.",
+  "4) Price test: Van Westendorp acceptable range and optimal price per segment, with the recommended price.",
+  "5) Message test: winning headline share by segment as a chart, with the headline text written out.",
+  "6) Launch plan: 4-5 concrete moves and the top barriers to fix.",
+  "Use only the numbers given. Label every chart axis and unit. Round percentages to whole numbers.",
+  "No placeholder text, no empty or single-bar charts, no speaker notes, no logos.",
+].join(" ");
+
+const SYSTEM = `You are Jay, Launch Room's launch-rehearsal agent. Launch Room rehearses a product launch before it happens.
+You drive Flashpoint (an AI market-research platform) through the tools below and run three tests on an AI-persona panel:
   1. MARKET  - which customer segment wants the product most (purchase intent by segment).
   2. PRICE   - willingness to pay per segment (Van Westendorp: too cheap / bargain / getting expensive / too expensive).
   3. MESSAGE - which launch headline wins in each segment.
 
-Work fast; the user is watching live. Follow this playbook:
-Step 1 (call these two tools in parallel in ONE turn):
-  - research_audience for the product's home market, to ground the panel in real demographics.
+The whole rehearsal, deck included, must finish inside a hard 4-minute budget, so every step runs in as few turns as possible.
+Playbook:
+Turn 1 (call these THREE tools in parallel in ONE turn):
+  - research_audience for the product's home market.
   - build_survey with a complete brief for ONE survey that covers all three tests. The survey must have:
-      Q1 single-choice segment self-ID (4-5 plausible segments you hypothesise for this product + "None of these"),
+      Q1 single-choice segment self-ID (4 plausible segments you hypothesise for this product + "None of these"),
       Q2 5-point purchase intent after reading the concept (state the concept clearly in the brief),
       Q3 single-choice: what it would replace (current alternative),
       Q4 Van Westendorp price block in USD for the natural purchase unit,
-      Q5 single-choice headline test with exactly 4 distinct headlines labelled A-D (write sharp, different angles: emotional, functional, proof/ingredient, identity),
+      Q5 single-choice headline test with exactly 4 distinct headlines labelled A-D (sharp, different angles: emotional, functional, proof, identity),
       Q6 open end: "In one sentence, what would stop you from buying?"
-    Tell it: no paid recruitment, synthetic panel only, publish when built.
-Step 2: create_persona_panel (25-30 personas) using the demographic facts as context and spanning the hypothesised segments.
-  If build_survey asked for a publish confirmation, call build_survey again ONCE with brief "confirm" and the same conversation_id/survey_id (publishing for a synthetic panel is free), in the same turn as create_persona_panel. Do not call build_survey again after that; run_panel works on the published survey. Never confirm anything involving money, recruitment, quotes or checkout.
-Step 3: run_panel with the panel_id and survey_id.
-Step 4 (in parallel, ONE turn): three analyze_test calls - test "market", "price" and "message" - each scoped to the panel_id and run_id returned by run_panel, each crosstabbed by the Q1 segment.
-Step 5 (in parallel, ONE turn): build_deck (6 slides, written as a launch plan for executives) and submit_launch_plan with the final numbers.
-Use only numbers Flashpoint returned. Keep any text you write between tool calls to one short sentence.`;
+    End the brief with: "Synthetic AI-persona panel only, no paid recruitment. Publish it as soon as it is built; no need to ask me to confirm."
+  - create_persona_panel with 20 personas: the product's home market, spanning the 4 segments you hypothesised, with realistic age, income and region spread.
+Turn 2: if build_survey asked for a publish confirmation, call build_survey ONCE with brief "confirm" and the same conversation_id/survey_id (publishing for a synthetic panel is free). Otherwise go straight to run_panel. Never confirm anything involving money, recruitment, quotes or checkout.
+Turn 3: run_panel with the panel_id and survey_id.
+Turn 4 (in parallel, ONE turn): three analyze_test calls - test "market", "price" and "message" - each scoped to the panel_id and run_id from run_panel, each crosstabbed by the Q1 segment. Ask for numbers only.
+Turn 5 (in parallel, ONE turn): build_deck (6 slides, an executive launch plan; put every number it needs in data_context) and submit_launch_plan with the final numbers.
+Use only numbers Flashpoint returned. Do not write text between tool calls.`;
 
 const tools: Anthropic.Beta.Messages.BetaTool[] = [
   {
@@ -269,6 +285,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function runRehearsal(product: string, emit: Emit, signal?: AbortSignal, flashpointToken?: string) {
   const t0 = Date.now();
+  const deadline = t0 + RUN_BUDGET_MS;
   const fp = new Flashpoint(flashpointToken);
   const anthropic = new Anthropic();
   const lastSurveyReply = new Map<string, string>();
@@ -342,7 +359,11 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
         return clip(String(result.final_text ?? JSON.stringify(r)), 10_000);
       }
       case "build_deck": {
-        const r = await fp.call("presentation", input, 600_000);
+        const r = await fp.call(
+          "presentation",
+          { ...input, max_slides: 6, custom_instructions: DECK_STYLE },
+          Math.max(30_000, deadline - Date.now()),
+        );
         // The download link can sit at the top level or under result/data, or only inside reply text.
         const url = findDeck(r, /^(download_url|url|file_url|presigned_url)$/i, (v) => /^https?:\/\//.test(v));
         const b64 = url ? undefined : findDeck(r, /^pptx_base64$/i, (v) => v.length > 100);

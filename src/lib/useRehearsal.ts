@@ -92,8 +92,11 @@ export function loadRecording(url: string) {
 export function useRehearsal() {
   const [state, dispatch] = useReducer(reducer, initial);
   const cancel = useRef<() => void>(() => {});
+  // Every event of the last live run with its time offset, so a real run can be saved as a replay.
+  const recording = useRef<{ recordedAt: string; product: string; events: RecordedEvent[] } | null>(null);
 
   const push = useCallback((e: AgentEvent) => dispatch({ type: "event", e, now: Date.now() }), []);
+  const pushEvent = push;
 
   const replay = useCallback(
     async (url: string, speed: number) => {
@@ -123,6 +126,13 @@ export function useRehearsal() {
       dispatch({ type: "reset" });
       const ctrl = new AbortController();
       cancel.current = () => ctrl.abort();
+      const t0 = Date.now();
+      const rec = { recordedAt: new Date(t0).toISOString(), product, events: [] as RecordedEvent[] };
+      recording.current = rec;
+      const push = (e: AgentEvent) => {
+        rec.events.push({ t: Date.now() - t0, e });
+        pushEvent(e);
+      };
       try {
         const res = await fetch("/api/rehearse", {
           method: "POST",
@@ -170,7 +180,7 @@ export function useRehearsal() {
         });
       }
     },
-    [push],
+    [pushEvent],
   );
 
   const stop = useCallback(() => {
@@ -178,5 +188,17 @@ export function useRehearsal() {
     dispatch({ type: "reset" });
   }, []);
 
-  return { state, replay, live, stop };
+  /** Download the last live run as a replay file (public/replays/<name>.json format). */
+  const saveRecording = useCallback(() => {
+    const rec = recording.current;
+    if (!rec || rec.events.length === 0) return;
+    const blob = new Blob([JSON.stringify(rec)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `launch-room-run-${rec.recordedAt.slice(0, 19).replace(/[:T]/g, "-")}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5_000);
+  }, []);
+
+  return { state, replay, live, stop, saveRecording };
 }

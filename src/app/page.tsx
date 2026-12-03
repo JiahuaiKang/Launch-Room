@@ -4,7 +4,20 @@ import { HeadlineBoard, IntentBars, PriceLadder } from "@/components/Charts";
 import { loadRecording, useRehearsal, type State, type ToolCall } from "@/lib/useRehearsal";
 import type { StageId, TestId } from "@/lib/types";
 
-const SAMPLE = `Nightcap — a sparkling non-alcoholic wind-down drink. Magnesium glycinate, L-theanine and tart cherry in a 12oz can, built to replace the evening glass of wine so you relax and sleep better. Launching in the US, sold in 4-packs.`;
+/** Live-run sample: a scenario based on a public Bain & Company case study (cited in the UI, not Bain's work). */
+const CASE_SAMPLE = `Reserve by FrozenTreatCo — an established mass-market frozen-treat maker repositions into high-end ice cream. Reserve is a dense, slow-churned, small-batch line with real-ingredient flavors in 14oz pints, sold in US grocery freezers next to the brand's discount multipacks, backed by a bigger ad budget instead of trade promotions.`;
+const CASE_SOURCE = {
+  title: "A sweet new branding strategy",
+  url: "https://www.bain.com/client-results/sweet-new-branding-strategy/",
+};
+
+/** The recorded run Replay plays. Swap these three lines to change the replay. */
+const REPLAY = {
+  url: "/replays/nightcap.json",
+  deck: "/replays/nightcap-launch-plan.pptx",
+  caseBased: false,
+  product: `Nightcap — a sparkling non-alcoholic wind-down drink. Magnesium glycinate, L-theanine and tart cherry in a 12oz can, built to replace the evening glass of wine so you relax and sleep better. Launching in the US, sold in 4-packs.`,
+};
 
 const STAGES: { id: StageId; label: string }[] = [
   { id: "brief", label: "Brief" },
@@ -18,8 +31,8 @@ const STAGES: { id: StageId; label: string }[] = [
 ];
 
 export default function Home() {
-  const { state, replay, live, stop } = useRehearsal();
-  const [product, setProduct] = useState(SAMPLE);
+  const { state, replay, live, stop, saveRecording } = useRehearsal();
+  const [product, setProduct] = useState(REPLAY.product);
   const [mode, setMode] = useState<"replay" | "live">("replay");
   const [speed, setSpeed] = useState(4);
   const [status, setStatus] = useState<{ flashpoint: boolean; anthropic: boolean; passcode: boolean; pasteBack: boolean } | null>(null);
@@ -29,8 +42,8 @@ export default function Home() {
   const [passcode, setPasscode] = useState("");
 
   useEffect(() => {
-    loadRecording("/replays/nightcap.json").catch(() => {});
-    fetch("/replays/nightcap-launch-plan.pptx").catch(() => {});
+    loadRecording(REPLAY.url).catch(() => {});
+    fetch(REPLAY.deck).catch(() => {});
     const q = new URLSearchParams(window.location.search);
     const err = q.get("flashpoint_error");
     const justConnected = q.has("flashpoint");
@@ -40,7 +53,10 @@ export default function Home() {
       .then((j) => {
         setStatus({ flashpoint: Boolean(j.flashpoint), anthropic: Boolean(j.anthropic), passcode: Boolean(j.passcode), pasteBack: Boolean(j.pasteBack) });
         if (err) setFpError(err);
-        if (j.live || justConnected || err) setMode("live");
+        if (j.live || justConnected || err) {
+          setMode("live");
+          setProduct(CASE_SAMPLE);
+        }
       })
       .catch(() => setStatus({ flashpoint: false, anthropic: false, passcode: false, pasteBack: false }));
   }, []);
@@ -74,7 +90,7 @@ export default function Home() {
   };
 
   const running = state.status === "running";
-  const start = () => (mode === "live" ? live(product, passcode || undefined) : replay("/replays/nightcap.json", speed));
+  const start = () => (mode === "live" ? live(product, passcode || undefined) : replay(REPLAY.url, speed));
 
   return (
     <main className="mx-auto max-w-[1400px] px-5 pb-16 pt-6">
@@ -92,7 +108,7 @@ export default function Home() {
           </div>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-ink-2">
-          <span className="rounded-full border border-line px-2 py-1">Jiahuai agent</span>
+          <span className="rounded-full border border-line px-2 py-1">Jay agent</span>
           <span className="rounded-full border border-line px-2 py-1">Flashpoint MCP</span>
           <span className="rounded-full border border-line px-2 py-1">AI-persona panels</span>
         </div>
@@ -113,6 +129,15 @@ export default function Home() {
             placeholder="Describe the product, who it's for, where it launches…"
           />
           {mode === "replay" && <p className="mt-1 text-[11px] text-ink-2">Replay plays back a real recorded Flashpoint run for this sample product.</p>}
+          {((mode === "replay" && REPLAY.caseBased) || (mode === "live" && product === CASE_SAMPLE)) && (
+            <p className="mt-1 text-[11px] text-ink-2">
+              Scenario based on Bain &amp; Company&apos;s public case study{" "}
+              <a href={CASE_SOURCE.url} target="_blank" rel="noreferrer" className="underline hover:text-ink">
+                &ldquo;{CASE_SOURCE.title}&rdquo;
+              </a>
+              . Not affiliated with Bain; the personas and results come from Flashpoint.
+            </p>
+          )}
         </div>
         <div className="flex min-w-[260px] flex-col justify-between gap-3 rounded-2xl border border-line bg-panel p-4">
           <div className="flex rounded-lg bg-white/5 p-0.5 text-xs" role="tablist">
@@ -124,7 +149,7 @@ export default function Home() {
                 disabled={running}
                 onClick={() => {
                   setMode(m);
-                  if (m === "replay") setProduct(SAMPLE);
+                  setProduct(m === "replay" ? REPLAY.product : CASE_SAMPLE);
                 }}
                 className={`flex-1 rounded-md px-3 py-1.5 capitalize transition ${mode === m ? "bg-panel-2 text-ink shadow" : "text-ink-2 hover:text-ink"}`}
               >
@@ -213,6 +238,11 @@ export default function Home() {
           >
             {running ? "Stop" : state.status === "idle" ? "Rehearse launch" : "Run again"}
           </button>
+          {state.mode === "live" && !running && (state.status === "done" || state.status === "error") && (
+            <button onClick={saveRecording} className="text-[11px] text-ink-2 underline hover:text-ink">
+              Save this run as a replay
+            </button>
+          )}
         </div>
       </section>
 

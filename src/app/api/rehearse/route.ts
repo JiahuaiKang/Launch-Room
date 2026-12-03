@@ -1,4 +1,4 @@
-import { MODEL, runRehearsal } from "@/lib/agent";
+import { MODEL, RUN_BUDGET_MS, runRehearsal } from "@/lib/agent";
 import { callbackFor, flashpointToken } from "@/lib/flashpointAuth";
 import type { AgentEvent } from "@/lib/types";
 
@@ -30,14 +30,35 @@ export async function POST(req: Request) {
           controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
         } catch {}
       };
-      const ping = setInterval(() => controller.enqueue(encoder.encode("\n")), 15_000);
-      try {
-        await runRehearsal(product.trim().slice(0, 4000), send, req.signal, token);
-      } catch (err) {
-        send({ type: "error", message: err instanceof Error ? err.message : String(err) });
-      } finally {
+      let closed = false;
+      const close = () => {
+        if (closed) return;
+        closed = true;
         clearInterval(ping);
-        controller.close();
+        clearTimeout(budget);
+        try {
+          controller.close();
+        } catch {}
+      };
+      const ping = setInterval(() => {
+        try {
+          controller.enqueue(encoder.encode("\n"));
+        } catch {}
+      }, 15_000);
+      // End cleanly just before Vercel's 300 s kill, so the browser keeps everything that already landed.
+      const abort = new AbortController();
+      req.signal.addEventListener("abort", () => abort.abort());
+      const budget = setTimeout(() => {
+        send({ type: "error", message: "Time budget reached before the deck finished. Results so far are shown; Replay has the full run." });
+        abort.abort();
+        close();
+      }, RUN_BUDGET_MS);
+      try {
+        await runRehearsal(product.trim().slice(0, 4000), (e) => !closed && send(e), abort.signal, token);
+      } catch (err) {
+        if (!closed) send({ type: "error", message: err instanceof Error ? err.message : String(err) });
+      } finally {
+        close();
       }
     },
   });
