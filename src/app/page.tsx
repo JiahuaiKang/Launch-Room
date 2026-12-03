@@ -13,10 +13,10 @@ const CASE_SOURCE = {
 
 /** The recorded run Replay plays. Swap these three lines to change the replay. */
 const REPLAY = {
-  url: "/replays/reserve.json",
-  deck: "/replays/reserve-launch-plan.pptx",
-  caseBased: true,
-  product: CASE_SAMPLE,
+  url: "/replays/policy-pulse.json",
+  deck: "/replays/policy-pulse-launch-plan.pptx",
+  caseBased: false,
+  product: "Policy Pulse: an AI tool that monitors local regulation and alerts companies to changes, with plain-English impact summaries.",
 };
 
 const STAGES: { id: StageId; label: string }[] = [

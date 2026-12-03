@@ -432,7 +432,7 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
 }
 
 function summarize(name: string, out: string): string {
-  const plain = (t: string) => t.replace(/[*`#>|]/g, "").replace(/\s+/g, " ").trim();
+  const plain = (t: string) => t.replace(/[*`#>|]/g, "").replace(/\s+/g, " ").trim().replace(/^[-•]\s*/, "");
   try {
     if (name === "analyze_test") {
       // Flashpoint's analyst replies in markdown with some chatter first; show the first line that carries a number.
@@ -442,17 +442,18 @@ function summarize(name: string, out: string): string {
         .find((l) => /\d+(\.\d+)?%|\$\d/.test(l) && l.length > 12);
       return (line ?? "Segment crosstab returned").slice(0, 150);
     }
-    const j = JSON.parse(out);
+    // These two can come back as clipped JSON that no longer parses, so they don't depend on parsing.
     if (name === "research_audience") return "Census demographics loaded (age, income, households)";
+    if (name === "create_persona_panel") {
+      const n = out.match(/"(?:num_respondents|total_personas|size)":\s*(\d+)/)?.[1];
+      return n ? `${n}-persona panel ready` : "Persona panel ready";
+    }
+    const j = JSON.parse(out);
     if (name === "build_survey") {
       const id = j.survey_id ? `Survey ${String(j.survey_id).slice(0, 8)}` : "Survey";
       return /publish/i.test(String(j.reply)) ? `${id} built and published` : `${id} built`;
     }
     if (name === "run_panel") return `${j.responses_submitted}/${j.total_personas} personas answered`;
-    if (name === "create_persona_panel") {
-      const n = out.match(/"(?:num_respondents|total_personas|size)":\s*(\d+)/)?.[1];
-      return n ? `${n}-persona panel ready` : "Persona panel ready";
-    }
     if (name === "submit_launch_plan") return `Reaction score ${j.reactionScore}`;
   } catch {}
   return plain(out).slice(0, 160);

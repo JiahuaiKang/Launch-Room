@@ -38,13 +38,13 @@ Browser ──NDJSON stream──▶ /api/rehearse (Next.js on Vercel, ≤300s o
 * **Money guard:** the agent only ever uses synthetic panels. A `confirm` sent to Flashpoint after a reply that
   carries a price quote, checkout, invoice or per-respondent cost is blocked in code, and every confirm is sent as
   "synthetic AI-persona panel only, no payment".
-* **Replay mode** plays back a real live run recorded on 3 Dec 2026 (20 personas, 207 s end to end). The scenario is
-  based on Bain & Company's public case study
-  ["A sweet new branding strategy"](https://www.bain.com/client-results/sweet-new-branding-strategy/); Launch Room is
-  not affiliated with Bain, and the personas and results are Flashpoint's. Timings and numbers are as recorded; the
-  tool-log summaries were shortened and one line of the agent's reasoning was condensed. That run's deck came from
-  Flashpoint's presentation tool; the bundled deck is redrawn from the same run's launch plan with the current deck
-  builder, so it matches what live runs now produce.
+* **Replay mode** plays back a real live run recorded on 3 Dec 2026: Policy Pulse, 20 personas, 279 s end to end.
+  Timings and numbers are as recorded. The brief was tidied from what was typed, two tool-log summaries that showed
+  raw JSON were replaced with their one-line versions, and the deck was rebuilt from the run's own launch plan with
+  the current deck builder (shorter product name and titles) and served from the app instead of inline.
+* **Live-run sample:** the Reserve brief is based on Bain & Company's public case study
+  ["A sweet new branding strategy"](https://www.bain.com/client-results/sweet-new-branding-strategy/). Launch Room is
+  not affiliated with Bain; the citation shows only when that brief is in the box.
 * **Save this run as a replay:** after any live run, this button downloads it in the replay format
   (`public/replays/*.json`).
 

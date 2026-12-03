@@ -34,6 +34,14 @@ const W = 13.333;
 const M = 0.5;
 const CONTENT_W = W - 2 * M;
 
+/** "USD per month per company" → "/month"; "USD per 14oz pint" → " per 14oz pint"; "4-pack" → " per 4-pack". */
+function unitSuffix(unit: string): string {
+  const u = unit.replace(/^\s*(usd|\$)\s*/i, "").trim();
+  const m = u.match(/^per\s+(month|year|week|day)\b/i);
+  if (m) return `/${m[1].toLowerCase()}`;
+  if (!u) return "";
+  return /^per\s/i.test(u) ? ` ${u}` : ` per ${u}`;
+}
 const money = (v: number) => (Number.isInteger(v) ? `$${v}` : `$${v.toFixed(2)}`);
 const pct = (v: number) => `${Math.round(v)}%`;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
@@ -41,7 +49,8 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 const same = (a: string, b: string) => norm(a) === norm(b) || norm(a).includes(norm(b)) || norm(b).includes(norm(a));
 
 function splitProduct(product: string): { name: string; descriptor?: string } {
-  const m = product.match(/^(.{3,70}?)\s+(?:[—–:]|-\s)\s*(.+)$/);
+  // "Name — descriptor", "Name: descriptor", "Name - descriptor" or "Name, a descriptor".
+  const m = product.match(/^(.{3,60}?)(?:\s+[—–-]\s+|\s*[—–]\s*|:\s+|,\s+(?=an?\s))(.+)$/i);
   return m ? { name: m[1].trim(), descriptor: m[2].trim() } : { name: clip(product, 70) };
 }
 
@@ -132,7 +141,11 @@ export async function buildDeck(plan: LaunchPlan, meta: DeckMeta = {}): Promise<
 
   // 2. Executive summary
   {
-    const s = slide("Executive summary", plan.verdict, `Launch Reaction Score = 0.4 × overall top-2 box intent + 0.4 × beachhead top-2 box intent + 0.2 × beachhead's top headline share.${smallNote}`);
+    const execTitle =
+      beach && winner
+        ? `Launch to the ${beach.name.toLowerCase()} segment at ${money(plan.price.recommended)}${unitSuffix(plan.price.unit)}, led by headline ${winner.id}`
+        : clip(plan.verdict, 140);
+    const s = slide("Executive summary", execTitle, `Launch Reaction Score = 0.4 × overall top-2 box intent + 0.4 × beachhead top-2 box intent + 0.2 × beachhead's top headline share.${smallNote}`);
     const topBarrier = [...plan.barriers].sort((a, b) => b.share - a.share)[0];
     const rows: [string, string][] = [];
     if (beach) rows.push(["Who", `${beach.name}: ${pct(beach.intentTop2)} top-2 box purchase intent, against ${pct(plan.overallIntentTop2)} across the panel (n=${beach.n}).`]);
@@ -171,7 +184,7 @@ export async function buildDeck(plan: LaunchPlan, meta: DeckMeta = {}): Promise<
   if (segs.length) {
     const next = segs.find((x) => !isBeach(x));
     const title = beach
-      ? `${beach.name} is the beachhead: ${pct(beach.intentTop2)} would buy, against ${pct(plan.overallIntentTop2)} across the panel`
+      ? `${beach.name} is the beachhead: ${pct(beach.intentTop2)} would buy, vs ${pct(plan.overallIntentTop2)} overall`
       : `Purchase intent is ${pct(plan.overallIntentTop2)} across the panel`;
     const s = slide("Market test", title, `Top-2 box = "definitely" or "probably would buy" on a 5-point scale.${smallNote}`);
     chartHeader(s, "Top-2 box purchase intent by segment, % of respondents");
@@ -194,8 +207,8 @@ export async function buildDeck(plan: LaunchPlan, meta: DeckMeta = {}): Promise<
   const priced = segs.filter((x) => x.wtp && [x.wtp.tooCheap, x.wtp.bargain, x.wtp.expensive, x.wtp.tooExpensive].some((v) => v > 0));
   {
     const p = plan.price;
-    const vsOpt = p.recommended === p.optimal ? `at the ${money(p.optimal)} optimal price` : `${money(Math.abs(p.recommended - p.optimal))} ${p.recommended > p.optimal ? "above" : "below"} the ${money(p.optimal)} optimal price`;
-    const title = `Launch at ${money(p.recommended)}: inside the ${money(p.acceptableLow)}–${money(p.acceptableHigh)} acceptable range and ${vsOpt}`;
+    const vsOpt = p.recommended === p.optimal ? "at the optimal price" : `${money(Math.abs(p.recommended - p.optimal))} ${p.recommended > p.optimal ? "above" : "below"} the ${money(p.optimal)} optimal price`;
+    const title = `Launch at ${money(p.recommended)}${unitSuffix(p.unit).startsWith("/") ? unitSuffix(p.unit) : ""}: inside the ${money(p.acceptableLow)}–${money(p.acceptableHigh)} acceptable range and ${vsOpt}`;
     const s = slide("Price test", title, `Van Westendorp price sensitivity, median answer per segment, ${p.unit}.${smallNote}`);
     if (priced.length) {
       chartHeader(s, `Price thresholds by segment, ${p.unit}`);
@@ -236,7 +249,7 @@ export async function buildDeck(plan: LaunchPlan, meta: DeckMeta = {}): Promise<
     const beachWin = beach && beach.winningHeadline === winner.id ? ` and ${pct(beach.winningHeadlineShare)} of the beachhead` : "";
     const s = slide("Message test", `Headline ${winner.id} wins with ${pct(winner.overallShare)} of the panel${beachWin}: lead the launch with it`, `Single-choice test of ${plan.headlines.length} headlines; share of respondents choosing each.${smallNote}`);
     chartHeader(s, "Preferred launch headline, % of total panel", 6.9);
-    const cats = headlines.map((h) => `${h.id}: ${clip(h.text, 48)}`).reverse();
+    const cats = headlines.map((h) => `${h.id}: ${clip(h.text, 90)}`).reverse();
     s.addChart(pptx.ChartType.bar, [{ name: "Share of panel", labels: cats, values: headlines.map((h) => Math.round(h.overallShare)).reverse() }], {
       x: M, y: 2.2, w: 6.9, h: 4.55,
       ...barOpts({
@@ -276,7 +289,10 @@ export async function buildDeck(plan: LaunchPlan, meta: DeckMeta = {}): Promise<
   {
     const barriers = [...plan.barriers].sort((a, b) => b.share - a.share).slice(0, 4);
     const top = barriers[0];
-    const title = `${plan.plan.length} moves get the launch ready${top ? `; ${top.theme.toLowerCase()} is the first barrier to fix` : ""}`;
+    const count = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven"][plan.plan.length] ?? String(plan.plan.length);
+    const title = top
+      ? `${count} moves to launch; fix ${top.theme.toLowerCase().replace(/\s*&\s*/g, " and ")} first`
+      : `${count} moves to launch`;
     const s = slide("Launch plan", title, `Barrier shares are % of respondents whose open-ended answer named the theme.${smallNote}`);
     s.addText("Moves", { x: M, y: 1.85, w: 7.4, h: 0.35, fontFace: FONT, fontSize: 12, bold: true, color: INK, margin: 0 });
     const moves = plan.plan.slice(0, 5);
