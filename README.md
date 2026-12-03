@@ -1,6 +1,6 @@
 # Launch Room
 
-**Rehearse your product launch before it happens.** Describe a product; an AI agent, Jay, drives the
+**Rehearse your product launch before it happens.** Describe a product; an AI agent, Jiahuai, drives the
 [Flashpoint](https://flashpoint.ai) market-research platform over MCP, builds a census-grounded panel of
 AI personas, and runs three tests on it:
 
@@ -18,7 +18,7 @@ PowerPoint deck. Every step streams live into the UI.
 ```
 Browser ──NDJSON stream──▶ /api/rehearse (Next.js on Vercel, ≤300s on Hobby)
                               │
-                              ├─ Jay agent loop (adaptive thinking, summarized; parallel tool calls)
+                              ├─ Jiahuai agent loop (adaptive thinking, summarized; parallel tool calls)
                               │
                               └─ Flashpoint MCP client (Streamable HTTP)
                                    demographics ─┐
