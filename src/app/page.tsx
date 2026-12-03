@@ -92,7 +92,7 @@ export default function Home() {
           </div>
         </div>
         <div className="flex items-center gap-2 text-[11px] text-ink-2">
-          <span className="rounded-full border border-line px-2 py-1">Jiahuai agent</span>
+          <span className="rounded-full border border-line px-2 py-1">Jay agent</span>
           <span className="rounded-full border border-line px-2 py-1">Flashpoint MCP</span>
           <span className="rounded-full border border-line px-2 py-1">AI-persona panels</span>
         </div>
