@@ -6,7 +6,7 @@ const sans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const mono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Launch Room — rehearse your launch before it happens",
+  title: "Launch Room",
   description: "An AI agent that runs market, price and message tests on Flashpoint AI-persona panels and hands you a launch plan.",
 };
 
