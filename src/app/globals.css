@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-bg: #0a0c11;
+  --color-panel: #11141b;
+  --color-panel-2: #171b24;
+  --color-line: rgb(255 255 255 / 0.08);
+  --color-ink: #efefef;
+  --color-ink-2: #9c9c9c;
+  --color-accent: #338ced;
+  --color-good: #0aac23;
+  --color-warn: #d28e05;
+  --color-bad: #eb6263;
+  --color-s1: #338ced;
+  --color-s2: #e76624;
+  --color-s3: #00a888;
+  --color-s4: #d28e05;
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+html { color-scheme: dark; }
+body {
+  background: radial-gradient(1200px 600px at 70% -10%, rgb(51 140 237 / 0.12), transparent 60%), #0a0c11;
+  color: #efefef;
+  min-height: 100vh;
+}
+
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgb(51 140 237 / 0.5); } 100% { box-shadow: 0 0 0 10px rgb(51 140 237 / 0); } }
+.pulse { animation: pulse-ring 1.4s ease-out infinite; }
+@keyframes shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+.shimmer {
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.03) 0, rgb(255 255 255 / 0.09) 50%, rgb(255 255 255 / 0.03) 100%);
+  background-size: 800px 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise 0.4s ease-out both; }
+.grow { transition: width 0.9s cubic-bezier(.2,.8,.2,1), left 0.9s cubic-bezier(.2,.8,.2,1); }
