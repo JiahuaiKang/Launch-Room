@@ -26,10 +26,14 @@ Browser ──NDJSON stream──▶ /api/rehearse (Next.js on Vercel, ≤300s o
                                    panel.create ─┘ step 2: AI personas
                                    panel.run + status polling ─ step 3: personas take the survey
                                    tool_survey ×3 ─ step 4 in parallel: market / price / message analytics
-                                   presentation ─ step 5: launch deck, alongside the structured plan
+                                   step 5: structured launch plan → Launch Room draws the deck (pptxgenjs)
 ```
 
 * The agent submits a strictly-typed `submit_launch_plan` tool call, validated with Zod, which renders the report.
+* **Launch deck:** built in `src/lib/deck.ts` straight from that plan, in well under a second: a light,
+  consulting-style deck with action titles, an executive summary up front, native editable charts (beachhead
+  highlighted, labelled values) and a source and sample note on every slide. Flashpoint's own presentation tool drew
+  charts with library defaults and ignored styling, so live decks came out with broken charts.
 * **Reaction score** = 0.4 × overall intent + 0.4 × beachhead-segment intent + 0.2 × winning-headline share in the beachhead.
 * **Money guard:** the agent only ever uses synthetic panels. A `confirm` sent to Flashpoint after a reply that
   carries a price quote, checkout, invoice or per-respondent cost is blocked in code, and every confirm is sent as
@@ -38,8 +42,9 @@ Browser ──NDJSON stream──▶ /api/rehearse (Next.js on Vercel, ≤300s o
   based on Bain & Company's public case study
   ["A sweet new branding strategy"](https://www.bain.com/client-results/sweet-new-branding-strategy/); Launch Room is
   not affiliated with Bain, and the personas and results are Flashpoint's. Timings and numbers are as recorded; the
-  tool-log summaries were shortened, one line of the agent's reasoning was condensed, and the deck's charts and two
-  text lines were cleaned up (a mislabelled score, an unreadable date) before it was bundled.
+  tool-log summaries were shortened and one line of the agent's reasoning was condensed. That run's deck came from
+  Flashpoint's presentation tool; the bundled deck is redrawn from the same run's launch plan with the current deck
+  builder, so it matches what live runs now produce.
 * **Save this run as a replay:** after any live run, this button downloads it in the replay format
   (`public/replays/*.json`).
 

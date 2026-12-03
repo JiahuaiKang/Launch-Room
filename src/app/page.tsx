@@ -102,15 +102,7 @@ export default function Home() {
               <path d="M9 15l-3 3" />
             </svg>
           </div>
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight">Launch Room</h1>
-            <p className="text-xs text-ink-2">Rehearse your launch before it happens</p>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 text-[11px] text-ink-2">
-          <span className="rounded-full border border-line px-2 py-1">Jay agent</span>
-          <span className="rounded-full border border-line px-2 py-1">Flashpoint MCP</span>
-          <span className="rounded-full border border-line px-2 py-1">AI-persona panels</span>
+          <h1 className="text-lg font-semibold tracking-tight">Launch Room</h1>
         </div>
       </header>
 
@@ -430,7 +422,7 @@ function PlanPanel({ state }: { state: State }) {
               Download deck (.pptx)
             </a>
           ) : (
-            <span className="text-xs text-ink-2">{state.status === "running" ? "Deck generating…" : "Deck in Flashpoint library"}</span>
+            <span className="text-xs text-ink-2">{state.status === "running" ? "Deck generating…" : "No deck this run"}</span>
           )}
         </div>
         <ol className="space-y-3">
@@ -502,7 +494,7 @@ const TOOL_NAMES: Record<string, string> = {
   create_persona_panel: "panel.create",
   run_panel: "panel.run",
   analyze_test: "tool_survey · analytics",
-  build_deck: "presentation",
+  build_deck: "native .pptx",
   submit_launch_plan: "launch plan",
 };
 

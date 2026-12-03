@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { Flashpoint } from "./flashpoint";
+import { buildDeck } from "./deck";
 import { reactionScore, type AgentEvent, type LaunchPlan, type StageId, type TestId } from "./types";
 
 export const MODEL = process.env.LAUNCH_ROOM_MODEL ?? "claude-opus-5-5";
@@ -13,25 +14,13 @@ type Emit = (e: AgentEvent) => void;
 /** Vercel Hobby kills the function at 300 s; everything must land before this. */
 export const RUN_BUDGET_MS = 285_000;
 
-const DECK_STYLE = [
-  "Executive launch-plan deck, exactly 6 slides in this order:",
-  "1) Title with the product name and a one-line verdict.",
-  "2) Recommendation: who to launch to, at what price, with which message, plus the Launch Reaction Score.",
-  "3) Market test: purchase intent (top-2 box %) by segment as a bar chart, beachhead highlighted.",
-  "4) Price test: Van Westendorp acceptable range and optimal price per segment, with the recommended price.",
-  "5) Message test: winning headline share by segment as a chart, with the headline text written out.",
-  "6) Launch plan: 4-5 concrete moves and the top barriers to fix.",
-  "Use only the numbers given. Label every chart axis and unit. Round percentages to whole numbers.",
-  "No placeholder text, no empty or single-bar charts, no speaker notes, no logos.",
-].join(" ");
-
 const SYSTEM = `You are Jay, Launch Room's launch-rehearsal agent. Launch Room rehearses a product launch before it happens.
 You drive Flashpoint (an AI market-research platform) through the tools below and run three tests on an AI-persona panel:
   1. MARKET  - which customer segment wants the product most (purchase intent by segment).
   2. PRICE   - willingness to pay per segment (Van Westendorp: too cheap / bargain / getting expensive / too expensive).
   3. MESSAGE - which launch headline wins in each segment.
 
-The whole rehearsal, deck included, must finish inside a hard 4-minute budget, so every step runs in as few turns as possible.
+The whole rehearsal must finish inside a hard 4-minute budget, so every step runs in as few turns as possible.
 Playbook:
 Turn 1 (call these THREE tools in parallel in ONE turn):
   - research_audience for the product's home market.
@@ -47,7 +36,7 @@ Turn 1 (call these THREE tools in parallel in ONE turn):
 Turn 2: if build_survey asked for a publish confirmation, call build_survey ONCE with brief "confirm" and the same conversation_id/survey_id (publishing for a synthetic panel is free). Otherwise go straight to run_panel. Never confirm anything involving money, recruitment, quotes or checkout.
 Turn 3: run_panel with the panel_id and survey_id.
 Turn 4 (in parallel, ONE turn): three analyze_test calls - test "market", "price" and "message" - each scoped to the panel_id and run_id from run_panel, each crosstabbed by the Q1 segment. Ask for numbers only.
-Turn 5 (in parallel, ONE turn): build_deck (6 slides, an executive launch plan; put every number it needs in data_context) and submit_launch_plan with the final numbers.
+Turn 5: submit_launch_plan with the final numbers. Launch Room builds the launch deck from it, so fill every field: all four Van Westendorp medians for every segment, every headline with its full text, and each segment's n.
 Use only numbers Flashpoint returned. Do not write text between tool calls.`;
 
 const tools: Anthropic.Beta.Messages.BetaTool[] = [
@@ -114,19 +103,6 @@ const tools: Anthropic.Beta.Messages.BetaTool[] = [
         question: { type: "string", description: "Exactly what numbers you want back." },
       },
       required: ["test", "survey_id", "panel_id", "run_id", "question"],
-    },
-  },
-  {
-    name: "build_deck",
-    description: "Generate a native PowerPoint launch-plan deck with editable charts from the findings.",
-    input_schema: {
-      type: "object",
-      properties: {
-        title: { type: "string" },
-        data_context: { type: "string", description: "All findings and numbers the deck should use." },
-        max_slides: { type: "integer", minimum: 4, maximum: 14 },
-      },
-      required: ["title", "data_context"],
     },
   },
   {
@@ -256,8 +232,6 @@ function label(name: string, input: Record<string, unknown>): string {
       return { market: "Market test: who wants it most", price: "Price test: willingness to pay", message: "Message test: which headline wins" }[
         String(input.test) as TestId
       ];
-    case "build_deck":
-      return "Generating the launch deck";
     case "submit_launch_plan":
       return "Writing the launch plan";
   }
@@ -285,12 +259,12 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function runRehearsal(product: string, emit: Emit, signal?: AbortSignal, flashpointToken?: string) {
   const t0 = Date.now();
-  const deadline = t0 + RUN_BUDGET_MS;
   const fp = new Flashpoint(flashpointToken);
   const anthropic = new Anthropic();
   const lastSurveyReply = new Map<string, string>();
   let deck: LaunchPlan["deck"];
   let planSubmitted = false;
+  let market: string | undefined;
 
   emit({ type: "run", mode: "live", product, startedAt: t0 });
   emit({ type: "stage", stage: "brief", state: "done" });
@@ -298,6 +272,7 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
   async function execute(name: string, input: Record<string, unknown>, id: string): Promise<string> {
     switch (name) {
       case "research_audience": {
+        if (typeof input.location === "string") market = input.location;
         const r = (await fp.call("demographics", input, 180_000)) as Record<string, unknown>;
         if (typeof r === "string") return clip(r, 8_000);
         const res = (r.result ?? r) as Record<string, unknown>;
@@ -358,26 +333,24 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
         const result = (r.result ?? r) as Record<string, unknown>;
         return clip(String(result.final_text ?? JSON.stringify(r)), 10_000);
       }
-      case "build_deck": {
-        const r = await fp.call(
-          "presentation",
-          { ...input, max_slides: 6, custom_instructions: DECK_STYLE },
-          Math.max(30_000, deadline - Date.now()),
-        );
-        // The download link can sit at the top level or under result/data, or only inside reply text.
-        const url = findDeck(r, /^(download_url|url|file_url|presigned_url)$/i, (v) => /^https?:\/\//.test(v));
-        const b64 = url ? undefined : findDeck(r, /^pptx_base64$/i, (v) => v.length > 100);
-        if (!url && !b64) console.warn("[launch-room] presentation returned no link:", JSON.stringify(r).slice(0, 600));
-        deck = { url, base64: b64, filename: `${String(input.title).replace(/[^\w]+/g, "-")}.pptx` };
-        emit({ type: "deck", deck });
-        return JSON.stringify({ ok: true, has_download: Boolean(url || b64) });
-      }
       case "submit_launch_plan": {
         const plan = PlanSchema.parse(input) as LaunchPlan;
         plan.reactionScore = reactionScore(plan);
         planSubmitted = true;
-        // Deck may still be generating in a parallel call; the UI merges it later.
-        emit({ type: "plan", plan: { ...plan, deck } });
+        emit({ type: "plan", plan });
+        // The deck is drawn here from the plan (well under a second), so its charts always match the numbers.
+        const deckId = `${id}-deck`;
+        const started = Date.now();
+        emit({ type: "tool_start", id: deckId, name: "build_deck", label: "Building the launch deck", input: {} });
+        try {
+          deck = await buildDeck(plan, { market, date: new Date(t0) });
+          emit({ type: "deck", deck });
+          emit({ type: "tool_end", id: deckId, ok: true, summary: "7-slide deck with native charts, ready to download", ms: Date.now() - started });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          console.error("[launch-room] deck build failed:", message);
+          emit({ type: "tool_end", id: deckId, ok: false, summary: `Deck failed: ${message}`, ms: Date.now() - started });
+        }
         return JSON.stringify({ ok: true, reactionScore: plan.reactionScore });
       }
     }
@@ -448,7 +421,7 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
         }),
       );
       messages.push({ role: "user", content: results });
-      if (planSubmitted && deck) break;
+      if (planSubmitted) break;
     }
     for (const s of ["audience", "survey", "panel", "report"] as StageId[]) emit({ type: "stage", stage: s, state: "done" });
     emit({ type: "done", ms: Date.now() - t0 });
@@ -456,26 +429,6 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
     await fp.close();
   }
   return { deck };
-}
-
-/** Depth-first search for a deck link or file in whatever shape the presentation tool returns. */
-function findDeck(v: unknown, key: RegExp, ok: (s: string) => boolean, depth = 0): string | undefined {
-  if (depth > 5 || v == null) return undefined;
-  if (typeof v === "string") {
-    if (depth === 0 || key.source.includes("url")) {
-      const m = v.match(/https?:\/\/[^\s"')\]]+\.pptx[^\s"')\]]*/i);
-      if (m && key.source.includes("url")) return m[0];
-    }
-    return undefined;
-  }
-  if (typeof v !== "object") return undefined;
-  const o = v as Record<string, unknown>;
-  for (const [k, val] of Object.entries(o)) if (key.test(k) && typeof val === "string" && ok(val)) return val;
-  for (const val of Object.values(o)) {
-    const hit = findDeck(val, key, ok, depth + 1);
-    if (hit) return hit;
-  }
-  return undefined;
 }
 
 function summarize(name: string, out: string): string {
@@ -500,7 +453,6 @@ function summarize(name: string, out: string): string {
       const n = out.match(/"(?:num_respondents|total_personas|size)":\s*(\d+)/)?.[1];
       return n ? `${n}-persona panel ready` : "Persona panel ready";
     }
-    if (name === "build_deck") return j.has_download ? "Deck ready to download" : "Deck generated";
     if (name === "submit_launch_plan") return `Reaction score ${j.reactionScore}`;
   } catch {}
   return plain(out).slice(0, 160);
