@@ -31,11 +31,17 @@ Browser ──NDJSON stream──▶ /api/rehearse (Next.js on Vercel, ≤300s o
 
 * The agent submits a strictly-typed `submit_launch_plan` tool call, validated with Zod, which renders the report.
 * **Reaction score** = 0.4 × overall intent + 0.4 × beachhead-segment intent + 0.2 × winning-headline share in the beachhead.
-* **Money guard:** the agent only ever uses synthetic panels. Any `confirm` sent to Flashpoint after a reply that
-  mentions a price, quote, checkout, recruitment or a paid provider is blocked in code.
-* **Replay mode** plays back a real recorded Flashpoint run (Nightcap, 40 personas, 2 Dec 2026) so the demo works
-  even without keys or Wi-Fi. All numbers in it are Flashpoint's real output; the analysis was fetched as one
-  call and is shown as the three parallel calls the live agent makes, and a few timings are approximate.
+* **Money guard:** the agent only ever uses synthetic panels. A `confirm` sent to Flashpoint after a reply that
+  carries a price quote, checkout, invoice or per-respondent cost is blocked in code, and every confirm is sent as
+  "synthetic AI-persona panel only, no payment".
+* **Replay mode** plays back a real live run recorded on 3 Dec 2026 (20 personas, 207 s end to end). The scenario is
+  based on Bain & Company's public case study
+  ["A sweet new branding strategy"](https://www.bain.com/client-results/sweet-new-branding-strategy/); Launch Room is
+  not affiliated with Bain, and the personas and results are Flashpoint's. Timings and numbers are as recorded; the
+  tool-log summaries were shortened, one line of the agent's reasoning was condensed, and the deck's charts and two
+  text lines were cleaned up (a mislabelled score, an unreadable date) before it was bundled.
+* **Save this run as a replay:** after any live run, this button downloads it in the replay format
+  (`public/replays/*.json`).
 
 ## Flashpoint sign-in
 

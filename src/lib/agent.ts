@@ -479,13 +479,29 @@ function findDeck(v: unknown, key: RegExp, ok: (s: string) => boolean, depth = 0
 }
 
 function summarize(name: string, out: string): string {
+  const plain = (t: string) => t.replace(/[*`#>|]/g, "").replace(/\s+/g, " ").trim();
   try {
+    if (name === "analyze_test") {
+      // Flashpoint's analyst replies in markdown with some chatter first; show the first line that carries a number.
+      const line = out
+        .split(/\n|---/)
+        .map(plain)
+        .find((l) => /\d+(\.\d+)?%|\$\d/.test(l) && l.length > 12);
+      return (line ?? "Segment crosstab returned").slice(0, 150);
+    }
     const j = JSON.parse(out);
-    if (name === "build_survey") return j.survey_id ? `Survey ${String(j.survey_id).slice(0, 8)} · ${String(j.reply).slice(0, 140)}` : String(j.reply).slice(0, 160);
+    if (name === "research_audience") return "Census demographics loaded (age, income, households)";
+    if (name === "build_survey") {
+      const id = j.survey_id ? `Survey ${String(j.survey_id).slice(0, 8)}` : "Survey";
+      return /publish/i.test(String(j.reply)) ? `${id} built and published` : `${id} built`;
+    }
     if (name === "run_panel") return `${j.responses_submitted}/${j.total_personas} personas answered`;
-    if (name === "create_persona_panel") return `Panel ${String(j.panel_id ?? "").slice(0, 8)} ready`;
+    if (name === "create_persona_panel") {
+      const n = out.match(/"(?:num_respondents|total_personas|size)":\s*(\d+)/)?.[1];
+      return n ? `${n}-persona panel ready` : "Persona panel ready";
+    }
     if (name === "build_deck") return j.has_download ? "Deck ready to download" : "Deck generated";
     if (name === "submit_launch_plan") return `Reaction score ${j.reactionScore}`;
   } catch {}
-  return out.replace(/\s+/g, " ").slice(0, 180);
+  return plain(out).slice(0, 160);
 }

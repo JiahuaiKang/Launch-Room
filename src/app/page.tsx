@@ -13,10 +13,10 @@ const CASE_SOURCE = {
 
 /** The recorded run Replay plays. Swap these three lines to change the replay. */
 const REPLAY = {
-  url: "/replays/nightcap.json",
-  deck: "/replays/nightcap-launch-plan.pptx",
-  caseBased: false,
-  product: `Nightcap — a sparkling non-alcoholic wind-down drink. Magnesium glycinate, L-theanine and tart cherry in a 12oz can, built to replace the evening glass of wine so you relax and sleep better. Launching in the US, sold in 4-packs.`,
+  url: "/replays/reserve.json",
+  deck: "/replays/reserve-launch-plan.pptx",
+  caseBased: true,
+  product: CASE_SAMPLE,
 };
 
 const STAGES: { id: StageId; label: string }[] = [
