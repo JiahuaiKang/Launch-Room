@@ -33,10 +33,9 @@ Turn 1 (call these THREE tools in parallel in ONE turn):
       Q6 open end: "In one sentence, what would stop you from buying?"
     End the brief with: "Synthetic AI-persona panel only, no paid recruitment. Publish it as soon as it is built; no need to ask me to confirm."
   - create_persona_panel with 20 personas: the product's home market, spanning the 4 segments you hypothesised, with realistic age, income and region spread.
-Turn 2: if build_survey asked for a publish confirmation, call build_survey ONCE with brief "confirm" and the same conversation_id/survey_id (publishing for a synthetic panel is free). Otherwise go straight to run_panel. Never confirm anything involving money, recruitment, quotes or checkout.
-Turn 3: run_panel with the panel_id and survey_id.
-Turn 4 (in parallel, ONE turn): three analyze_test calls - test "market", "price" and "message" - each scoped to the panel_id and run_id from run_panel, each crosstabbed by the Q1 segment. Ask for numbers only.
-Turn 5: submit_launch_plan with the final numbers. Launch Room builds the launch deck from it, so fill every field: all four Van Westendorp medians for every segment, every headline with its full text, and each segment's n.
+Turn 2: run_panel with the panel_id and survey_id. build_survey already publishes the survey for the synthetic panel (Launch Room sends the confirm itself), so never call build_survey again to confirm. Never confirm anything involving money, recruitment, quotes or checkout.
+Turn 3 (in parallel, ONE turn): three analyze_test calls - test "market", "price" and "message" - each scoped to the panel_id and run_id from run_panel, each crosstabbed by the Q1 segment. Ask for numbers only.
+Turn 4: submit_launch_plan with the final numbers. Launch Room builds the launch deck from it, so fill every field: all four Van Westendorp medians for every segment, every headline with its full text, and each segment's n.
 Use only numbers Flashpoint returned. Do not write text between tool calls.`;
 
 const tools: Anthropic.Beta.Messages.BetaTool[] = [
@@ -214,6 +213,9 @@ const PlanSchema = z.object({
 export const PAID =
   /price quote|checkout|invoice|payment (?:link|required|needed|due)|pay (?:now|to launch)|\$\s?[\d,.]+\s*(?:per (?:respondent|complete|response|interview)|total cost|to launch)|(?:total|estimated) cost[^.\n]{0,40}\$\s?\d/i;
 
+/** Flashpoint's survey agent asking for a go-ahead to publish. */
+export const ASKS_CONFIRM = /\bconfirm\b|shall i (?:publish|launch)|(?:want|like) me to (?:publish|launch)|ready to (?:publish|launch)\?|reply ["']?confirm/i;
+
 /** The confirm Launch Room sends: publish for synthetic personas, never a paid launch. */
 export const SAFE_CONFIRM =
   "confirm: publish this survey for a synthetic AI-persona panel only. Do not launch to human respondents and do not request any payment.";
@@ -265,6 +267,24 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
   let deck: LaunchPlan["deck"];
   let planSubmitted = false;
   let market: string | undefined;
+  const confirmed = new Set<string>(); // conversation ids already confirmed once
+  const surveyConv = new Map<string, string>(); // survey_id -> tool_survey conversation
+
+  /** The only confirm Launch Room ever sends: synthetic panel, no payment, once per survey, never after a money signal. */
+  async function safeConfirm(conv: string, surveyId?: string): Promise<string> {
+    const prev = lastSurveyReply.get(conv) ?? "";
+    const hit = prev.match(PAID);
+    if (hit) {
+      console.warn("[launch-room] blocked a paid confirm:", prev.slice(Math.max(0, (hit.index ?? 0) - 120), (hit.index ?? 0) + 120));
+      throw new Error("Blocked by Launch Room: it never confirms paid actions. Synthetic panels only.");
+    }
+    confirmed.add(conv);
+    const r = (await fp.call("tool_survey", { brief: SAFE_CONFIRM, conversation_id: conv, ...(surveyId ? { survey_id: surveyId } : {}) }, 300_000)) as Record<string, unknown>;
+    const result = (r.result ?? r) as Record<string, unknown>;
+    const text = String(result.final_text ?? "");
+    lastSurveyReply.set(conv, text);
+    return text;
+  }
 
   emit({ type: "run", mode: "live", product, startedAt: t0 });
   emit({ type: "stage", stage: "brief", state: "done" });
@@ -282,21 +302,23 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
       case "build_survey": {
         const brief = String(input.brief ?? "");
         const conv = input.conversation_id as string | undefined;
-        const isConfirm = /^\s*confirm\b/i.test(brief);
-        if (isConfirm && conv) {
-          const prev = lastSurveyReply.get(conv) ?? "";
-          const hit = prev.match(PAID);
-          if (hit) {
-            console.warn("[launch-room] blocked a paid confirm:", prev.slice(Math.max(0, (hit.index ?? 0) - 120), (hit.index ?? 0) + 120));
-            throw new Error("Blocked by Launch Room: it never confirms paid actions. Synthetic panels only.");
-          }
-          input = { ...input, brief: SAFE_CONFIRM };
+        if (/^\s*confirm\b/i.test(brief) && conv) {
+          // Publishing is handled inside build_survey (below), so a confirm from the model is at most a no-op.
+          if (confirmed.has(conv))
+            return JSON.stringify({ survey_id: input.survey_id, conversation_id: conv, reply: "Already published for the synthetic panel. Call run_panel now." });
+          const text = await safeConfirm(conv, input.survey_id as string | undefined);
+          return JSON.stringify({ survey_id: input.survey_id, conversation_id: conv, reply: clip(text, 6_000) });
         }
         const r = (await fp.call("tool_survey", input, 600_000)) as Record<string, unknown>;
         const result = (r.result ?? r) as Record<string, unknown>;
-        const text = String(result.final_text ?? "");
+        let text = String(result.final_text ?? "");
         const cid = String(r.conversation_id ?? result.conversation_id ?? conv ?? "");
         if (cid) lastSurveyReply.set(cid, text);
+        if (cid && result.survey_id) surveyConv.set(String(result.survey_id), cid);
+        // If Flashpoint asks to confirm publishing, confirm here (same money guard) instead of spending a model turn on it.
+        if (cid && ASKS_CONFIRM.test(text) && !text.match(PAID)) {
+          text = `${clip(text, 3_000)}\n\n[Launch Room confirmed publishing for the synthetic panel]\n${await safeConfirm(cid, result.survey_id as string | undefined)}`;
+        }
         return JSON.stringify({ survey_id: result.survey_id, conversation_id: cid, reply: clip(text, 6_000) });
       }
       case "create_persona_panel": {
@@ -304,7 +326,20 @@ export async function runRehearsal(product: string, emit: Emit, signal?: AbortSi
         return clip(typeof r === "string" ? r : JSON.stringify(r), 6_000);
       }
       case "run_panel": {
-        const start = (await fp.call("panel", { action: "run", ...input }, 120_000)) as { job_id?: string };
+        const runOnce = async () => {
+          try {
+            return (await fp.call("panel", { action: "run", ...input }, 120_000)) as { job_id?: string };
+          } catch (e) {
+            return { error: e instanceof Error ? e.message : String(e) } as { job_id?: string; error?: string };
+          }
+        };
+        let start = await runOnce();
+        const conv = surveyConv.get(String(input.survey_id));
+        if (!start.job_id && conv && !confirmed.has(conv) && /publish|draft|not (?:yet )?(?:live|active)/i.test(JSON.stringify(start))) {
+          // Survey wasn't published yet: confirm once (same guard) and retry.
+          await safeConfirm(conv, String(input.survey_id));
+          start = await runOnce();
+        }
         if (!start.job_id) return JSON.stringify(start);
         for (let i = 0; i < 180; i++) {
           if (signal?.aborted) throw new Error("aborted");
