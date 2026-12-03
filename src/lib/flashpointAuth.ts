@@ -10,10 +10,29 @@ import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } fr
  */
 export const FLASHPOINT_MCP_URL = process.env.FLASHPOINT_MCP_URL ?? "https://api.flashpoint.ai/mcp";
 
-const PENDING = "fp_oauth"; // client registration + PKCE verifier + state, during sign-in
+const PENDING = "fp_oauth"; // client registration + recent sign-in attempts (state + PKCE verifier)
 const TOKEN = "fp_token"; // access token after sign-in
+const ATTEMPT_TTL_MS = 30 * 60_000;
+const MAX_ATTEMPTS = 6;
 
-type Pending = { client?: OAuthClientInformationMixed; verifier?: string; state?: string; redirect?: string };
+type Attempt = { state: string; verifier: string; at: number };
+/**
+ * Every "Open Flashpoint sign-in" click is kept, not just the latest, so an address pasted from an
+ * older sign-in tab still finishes. The client registration is reused across attempts for the same reason.
+ */
+type Pending = { client?: OAuthClientInformationMixed; redirect?: string; attempts: Attempt[] };
+
+function readPending(raw: string | undefined): Pending | undefined {
+  if (!raw) return undefined;
+  try {
+    const p = JSON.parse(raw) as Pending & { verifier?: string; state?: string };
+    // Cookie written before attempts were kept: one state + verifier.
+    const attempts = p.attempts ?? (p.state && p.verifier ? [{ state: p.state, verifier: p.verifier, at: Date.now() }] : []);
+    return { client: p.client, redirect: p.redirect, attempts: attempts.filter((a) => Date.now() - a.at < ATTEMPT_TTL_MS) };
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Flashpoint only accepts loopback redirect URIs (or callbacks it has allowlisted).
@@ -33,9 +52,11 @@ export function callbackFor(origin: string) {
 class CookieProvider implements OAuthClientProvider {
   authorizationUrl?: URL;
   token?: OAuthTokens;
+  verifier?: string;
   constructor(
     private redirect: string,
-    public pending: Pending,
+    public client: OAuthClientInformationMixed | undefined,
+    public stateValue: string,
   ) {}
   get redirectUrl() {
     return this.redirect;
@@ -50,14 +71,13 @@ class CookieProvider implements OAuthClientProvider {
     };
   }
   state() {
-    this.pending.state ??= randomBytes(16).toString("hex");
-    return this.pending.state;
+    return this.stateValue;
   }
   clientInformation() {
-    return this.pending.client;
+    return this.client;
   }
   saveClientInformation(info: OAuthClientInformationMixed) {
-    this.pending.client = info;
+    this.client = info;
   }
   tokens() {
     return undefined;
@@ -69,36 +89,53 @@ class CookieProvider implements OAuthClientProvider {
     this.authorizationUrl = url;
   }
   saveCodeVerifier(v: string) {
-    this.pending.verifier = v;
+    this.verifier = v;
   }
   codeVerifier() {
-    if (!this.pending.verifier) throw new Error("Sign-in expired. Connect Flashpoint again.");
-    return this.pending.verifier;
+    if (!this.verifier) throw new Error(EXPIRED);
+    return this.verifier;
   }
 }
 
 const secure = process.env.NODE_ENV === "production";
 
+const EXPIRED = "This sign-in has expired. Click \u201cOpen Flashpoint sign-in again\u201d and paste the address from the new tab.";
+
 /** Start sign-in: returns the Flashpoint authorization URL to redirect to. */
 export async function beginSignIn(origin: string): Promise<URL> {
+  const jar = await cookies();
   const redirect = callbackFor(origin);
-  const provider = new CookieProvider(redirect, { redirect });
+  const prev = readPending(jar.get(PENDING)?.value);
+  const keep = prev?.redirect === redirect ? prev : undefined;
+  const provider = new CookieProvider(redirect, keep?.client, randomBytes(16).toString("hex"));
   const result = await auth(provider, { serverUrl: FLASHPOINT_MCP_URL });
-  if (result !== "REDIRECT" || !provider.authorizationUrl) throw new Error("Flashpoint did not return a sign-in page.");
-  (await cookies()).set(PENDING, JSON.stringify(provider.pending), { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: 1800 });
+  if (result !== "REDIRECT" || !provider.authorizationUrl || !provider.verifier) throw new Error("Flashpoint did not return a sign-in page.");
+  // A new client registration invalidates attempts made under the old one.
+  const sameClient = keep && keep.client?.client_id === provider.client?.client_id;
+  const attempts = [...(sameClient ? keep.attempts : []), { state: provider.stateValue, verifier: provider.verifier, at: Date.now() }].slice(-MAX_ATTEMPTS);
+  const pending: Pending = { client: provider.client, redirect, attempts };
+  jar.set(PENDING, JSON.stringify(pending), { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: ATTEMPT_TTL_MS / 1000 });
   return provider.authorizationUrl;
 }
 
 /** Finish sign-in: exchange the code for a token and store it. */
 export async function finishSignIn(code: string, state: string | null) {
   const jar = await cookies();
-  const raw = jar.get(PENDING)?.value;
-  if (!raw) throw new Error("Sign-in expired. Connect Flashpoint again.");
-  const pending = JSON.parse(raw) as Pending;
-  if (!state || state !== pending.state) throw new Error("Sign-in state mismatch. Connect Flashpoint again.");
-  if (!pending.redirect) throw new Error("Sign-in expired. Connect Flashpoint again.");
-  const provider = new CookieProvider(pending.redirect, pending);
-  await auth(provider, { serverUrl: FLASHPOINT_MCP_URL, authorizationCode: code });
+  const pending = readPending(jar.get(PENDING)?.value);
+  if (!pending?.redirect || !pending.attempts.length)
+    throw new Error("No sign-in in progress in this browser. Click \u201cOpen Flashpoint sign-in\u201d here first, then paste the address from that tab.");
+  const attempt = state ? pending.attempts.find((a) => a.state === state) : pending.attempts.length === 1 ? pending.attempts[0] : undefined;
+  if (!attempt) throw new Error(EXPIRED);
+  const provider = new CookieProvider(pending.redirect, pending.client, attempt.state);
+  provider.verifier = attempt.verifier;
+  try {
+    await auth(provider, { serverUrl: FLASHPOINT_MCP_URL, authorizationCode: code });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (/invalid_grant|expired|already|used|invalid code/i.test(msg))
+      throw new Error("That sign-in address was already used or has expired. Click \u201cOpen Flashpoint sign-in again\u201d and paste the new address.");
+    throw e;
+  }
   if (!provider.token?.access_token) throw new Error("Flashpoint did not return a token.");
   const maxAge = Math.min(provider.token.expires_in ?? 86_400, 86_400) - 60;
   jar.set(TOKEN, provider.token.access_token, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge });
